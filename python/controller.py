@@ -69,9 +69,12 @@ SITSTAND_STAND_ACTION_SCALE = 1.0
 SITSTAND_STAND_BURST_S = 0.48
 SITSTAND_STAND_RAMP_S = 0.30
 SITSTAND_KNEE_INDICES = (MOTOR_IDS.index(13), MOTOR_IDS.index(23))
-KICK_S = 0.4
+HS_UP_S, HS_HOLD_S, HS_DOWN_S = 1.5, 3.0, 3.0
+KICK_S = HS_UP_S + HS_HOLD_S + HS_DOWN_S
 CONTROL_PERIOD = 1.0 / 50.0
 IMU_CALIBRATION_SETTLE_S = .5
+HS_SEED_FILT, HS_SEED_PREV = False, False
+HS_ALPHA_UP, HS_ALPHA_HOLD, HS_ALPHA_DOWN = 0.2, 0.2, 0.2  # 0 = raw output, higher = smoother
 IMU_CALIBRATION_MAX_RETRIES = 10
 SITTING_CALIBRATION_RETRIES = 3
 SITTING_CALIBRATION_RETRY_DELAY_S = .35
@@ -239,7 +242,7 @@ class Controller:
             raise RuntimeError(message)
         self.model_message += '; ' + message
         self.right_kick_policy = Policy()
-        ok, message = self.right_kick_policy.load('xgoduck_ballkick_right.onnx')
+        ok, message = self.right_kick_policy.load('xgoduck_stand_to_headstand_v5.onnx')
         if not ok:
             raise RuntimeError(message)
         self.model_message += '; ' + message
@@ -252,6 +255,21 @@ class Controller:
         for model in self.kick_policies.values():
             model.action_scale = 1.0
             model.set_action_alphas(leg=0.2, head=0.2)
+        self.headstand_hold_policy = Policy()
+        ok, message = self.headstand_hold_policy.load('xgoduck_headstand_v5e.onnx')
+        if not ok:
+            raise RuntimeError(message)
+        self.headstand_down_policy = Policy()
+        ok, message = self.headstand_down_policy.load('xgoduck_headstand_to_stand_v2.onnx')
+        if not ok:
+            raise RuntimeError(message)
+        for model, a in ((self.right_kick_policy, HS_ALPHA_UP),
+                         (self.headstand_hold_policy, HS_ALPHA_HOLD),
+                         (self.headstand_down_policy, HS_ALPHA_DOWN)):
+            model.action_scale = 1.0
+            model.set_action_alphas(leg=a, head=a)
+        self._hs_stage = 0
+        self._hs_seed_from = None
         self.recovery = Recovery(period_s=CONTROL_PERIOD)
         self.stall = StallRecovery()
         self._last_policy_file = None
@@ -915,7 +933,8 @@ class Controller:
                         action_alpha_head=self.policy.action_alpha_head)
 
     def _models(self):
-        return (*self._standard_models(), self.roller_policy, *self.kick_policies.values())
+        return (*self._standard_models(), self.roller_policy, *self.kick_policies.values(),
+                self.headstand_hold_policy, self.headstand_down_policy)
 
     def _standard_models(self):
         return (self.walk_policy, self.getup_policy, self.pick_policy, self.roulade_policy,
@@ -2085,7 +2104,7 @@ class Controller:
                     self.roulade_until = min(max_until, max(self.roulade_until, now + CONTROL_PERIOD * 3.0))
             self._expire_roulade_locked(now)
             rolling = self._roulade_on(now) and self.action_preparation is None
-            if mode in ('shadow', 'policy') and not rolling:
+            if mode in ('shadow', 'policy') and not rolling and not self.kick_until:
                 changed = self.recovery.update(filt['grav'] if filt else [0,0,0],
                                                now, valid)
                 self.policy_needs_reset |= changed
@@ -2116,6 +2135,20 @@ class Controller:
             if kicking:
                 twist, head, mouth = [0.0]*3, [0.0]*4, 0.0
                 selected = self.kick_policies[self.kick_side]
+                if self.kick_side == 'right':
+                    t_k = now - (self.kick_until - KICK_S)
+                    if t_k < HS_UP_S:
+                        stage = 0
+                    elif t_k < HS_UP_S + HS_HOLD_S:
+                        stage, selected = 1, self.headstand_hold_policy
+                    else:
+                        stage, selected = 2, self.headstand_down_policy
+                    if stage != self._hs_stage:
+                        self._hs_seed_from = ((self.right_kick_policy, self.headstand_hold_policy,
+                                               self.headstand_down_policy)[self._hs_stage]
+                                              if stage > self._hs_stage else None)
+                        self._hs_stage = stage
+                        self.policy_needs_reset = True
             elif sitting:
                 twist = [1.0 if self.sitstand_phase == 'sit' else 0.0, 0.0, 0.0]
                 selected = self.sitstand_policy
@@ -2217,6 +2250,13 @@ class Controller:
                 acquired = time.monotonic()
                 if reset_policy:
                     selected.reset_action_filter()
+                    seed = self._hs_seed_from
+                    if seed is not None and seed is not selected:
+                        if HS_SEED_FILT:
+                            selected._act_filt[:] = seed._act_filt
+                        if HS_SEED_PREV:
+                            selected.prev_action[:] = seed.prev_action
+                    self._hs_seed_from = None
                     sel_filt = getattr(selected, '_act_filt', None)
                     ss_filt = getattr(self.sitstand_policy, '_act_filt', None)
                     if (sitstand_handoff and selected is self.policy
