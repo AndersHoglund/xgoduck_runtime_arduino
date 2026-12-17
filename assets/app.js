@@ -76,12 +76,12 @@ function showFirstControlTip() {
 showFirstControlTip();
 const actionLabels={
   pick:['Pick','叼东西'],roulade:['Roulade','翻滚'],sit:['Sit','坐下'],stand:['Stand','站起'],
-  left_kick:['Left kick','左脚踢球'],right_kick:['Right kick','右脚踢球']
+  left_kick:['Left kick','左脚踢球'],right_kick:['Right kick','右脚踢球'],headstand_kick:['Headstand','倒立']
 };
 const modeLabels={
   shadow:['inference only','仅推理'],off:['torque off','舵机卸力'],hold:['default pose','默认姿态'],
   policy:['walk','行走'],calibrate:['calibration','标定'],servo_debug:['servo setup','舵机设置'],
-  sit:['sit','坐姿'],stand:['stand','正在站起'],left_kick:['left kick','左脚踢球'],right_kick:['right kick','右脚踢球']
+  sit:['sit','坐姿'],stand:['stand','正在站起'],left_kick:['left kick','左脚踢球'],right_kick:['right kick','右脚踢球'],headstand_kick:['headstand','倒立']
 };
 const recoveryLabels={walk:['Walking','行走中'],default_pose:['Preparing to get up','准备起身'],getup:['Getting up','正在起身']};
 const serverMessages=new Map([
@@ -190,7 +190,7 @@ const motionRanges={
 };
 function showPreparation(active){
   actionPreparing=!!active;
-  if(actionPreparing)for(const id of ['pick','roulade','sitstand','left_kick','right_kick','roller-mode'])$(id).disabled=true;
+  if(actionPreparing)for(const id of ['pick','roulade','sitstand','left_kick','right_kick','headstand_kick','roller-mode'])$(id).disabled=true;
 }
 async function post(path, body){const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const x=await r.json();if(!r.ok)throw new Error(typeof x.detail==='string'&&x.detail?x.detail:'Request failed.');if(x.preparing)showPreparation(true);return x;}
 function showError(e){setText('message',()=>requestErrorText(e));}
@@ -235,24 +235,24 @@ function showKick(state){
   const active=!!state?.active;
   if(active!==kickActive)zero(false);
   kickActive=active;
-  for(const side of ['left','right'])$(side+'_kick').disabled=kickBusy||active||actionPreparing;
+  for(const side of ['left','right','headstand'])$(side+'_kick').disabled=kickBusy||active||actionPreparing;
   if(active){
     document.querySelector('[data-mode="policy"]').disabled=true;
     $('pick').disabled=$('roulade').disabled=$('sitstand').disabled=true;
     $('roller-mode').disabled=true;
   }
 }
-for(const side of ['left','right'])$(side+'_kick').onclick=async()=>{
+for(const side of ['left','right','headstand'])$(side+'_kick').onclick=async()=>{
   if(kickBusy||kickActive||actionPreparing)return;
   kickBusy=true;
-  for(const foot of ['left','right'])$(foot+'_kick').disabled=true;
+  for(const foot of ['left','right','headstand'])$(foot+'_kick').disabled=true;
   try{
     showKick(await post(side+'_kick',{}));
     setText('message',()=>t(...actionLabels[side+'_kick']));
   }catch(e){showError(e);}
   finally{
     kickBusy=false;
-    for(const foot of ['left','right'])$(foot+'_kick').disabled=kickActive||actionPreparing;
+    for(const foot of ['left','right','headstand'])$(foot+'_kick').disabled=kickActive||actionPreparing;
   }
 };
 function showSitstand(state){
@@ -457,7 +457,7 @@ function updateControlsForImuCalibration(){
   document.querySelector('[data-mode="shadow"]').disabled=imuCalibrationActive;
   if(imuCalibrationActive){
     document.querySelectorAll('[data-mode]').forEach(b=>b.disabled=true);
-    for(const id of ['pick','roulade','sitstand','left_kick','right_kick','roller-mode'])$(id).disabled=true;
+    for(const id of ['pick','roulade','sitstand','left_kick','right_kick','headstand_kick','roller-mode'])$(id).disabled=true;
   }
 }
 function keyCommand(){updateMotion();sendCommand();}
@@ -495,7 +495,7 @@ $('rl').textContent=s.inference_hz.toFixed(1)+' Hz';
 $('servos').textContent=(s.servo_ids?.length||0)+'/15';
 showServoAlarms(s.servo_alarms, s.servo_encoder_alarms);
 setText('imu',()=>s.imu_ok?t('online','在线'):t('offline','离线'));
-const mode=s.left_kick?.active?'left_kick':s.right_kick?.active?'right_kick':s.sitstand?.active?s.sitstand.phase:s.mode;
+const mode=s.left_kick?.active?'left_kick':s.right_kick?.active?'right_kick':s.headstand_kick?.active?'headstand_kick':s.sitstand?.active?s.sitstand.phase:s.mode;
 setText('mode',()=>{
   const torque=s.enabled?t(' · enabled',' · 舵机已使能'):t(' · torque off',' · 舵机卸力');
   return t(...(modeLabels[mode]||[mode,mode]))+(mode==='off'&&!s.enabled?'':torque);
@@ -516,7 +516,7 @@ if(!rollerBusy)showActionSettings(s.deployment);
 imuFilters.forEach(([id,key])=>{if(document.activeElement!==$(id)){$(id).value=s.deployment[key];$(id+'-value').textContent=(+$(id).value).toFixed(2);}});
 const recovery=s.recovery, pick=s.pick, roulade=s.roulade, sitstand=s.sitstand, rightKick=s.right_kick;
 showPreparation(s.action_preparation?.active);
-const kick=s.left_kick?.active?s.left_kick:rightKick;
+const kick=s.left_kick?.active?s.left_kick:s.headstand_kick?.active?s.headstand_kick:rightKick;
 const sitActive=!!sitstand?.active, kickRunning=!!kick?.active;
 sitstandReady=!!sitstand&&!!s.control_ready&&recovery?.phase==='walk'&&!pick?.active&&!roulade?.active&&!kickRunning&&!actionPreparing;
 showSitstand(sitstand);
@@ -526,12 +526,12 @@ $('roller-mode').disabled=rollerBusy||sitActive||kickRunning||actionPreparing;
 const upright=(s.mode==='shadow'||s.mode==='policy')&&recovery&&recovery.active&&recovery.phase==='walk';
 $('pick').disabled=actionPreparing||sitActive||kickRunning||!upright||(pick&&pick.active)||(roulade&&roulade.active);
 $('roulade').disabled=$('pick').disabled;
-for(const side of ['left','right'])$(side+'_kick').disabled=kickBusy||!s[side+'_kick']||!s.control_ready||$('pick').disabled;
+for(const side of ['left','right','headstand'])$(side+'_kick').disabled=kickBusy||!s[side+'_kick']||!s.control_ready||$('pick').disabled;
 if(recovery){
   const phaseLabel=()=>{
     const preparingLabel=t(...(actionLabels[s.action_preparation?.action]||['action','动作']));
     return s.action_preparation?.active?t(`Preparing ${preparingLabel}`,`准备${preparingLabel}`)
-      :kickRunning?t(...actionLabels[kick.side==='left'?'left_kick':'right_kick'])
+      :kickRunning?t(...actionLabels[kick.side==='left'?'left_kick':kick.side==='headstand'?'headstand_kick':'right_kick'])
       :sitActive?(sitstand.phase==='sit'?t('Sitting','坐姿'):t('Standing up','正在站起'))
       :roulade?.active?t(...actionLabels.roulade)
       :pick?.active?t(...actionLabels.pick)

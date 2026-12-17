@@ -18,7 +18,7 @@ REMOTE_TWIST_LIMITS = (.2, .3, 1.)
 COCKPIT_TWIST_LIMITS = (.2, .3, 1.)
 COCKPIT_LEASE_S = .4
 CALIBRATION_POSE_LEASE_S = 2.
-COCKPIT_ACTIONS = ('stand', 'sit', 'pick', 'roulade', 'left_kick', 'right_kick')
+COCKPIT_ACTIONS = ('stand', 'sit', 'pick', 'roulade', 'left_kick', 'right_kick', 'headstand_kick')
 COCKPIT_POSES = {
     'head_left': ('head', .3),
     'head_right': ('head', -.3),
@@ -26,8 +26,8 @@ COCKPIT_POSES = {
     'mouth_open': ('mouth', 20.),
     'mouth_close': ('mouth', 0.),
 }
-WALK_ACTIONS = ('move', 'turn', 'pick', 'roulade', 'left_kick', 'right_kick')
-TIMED_MODEL_ACTIONS = ('pick', 'roulade', 'left_kick', 'right_kick')
+WALK_ACTIONS = ('move', 'turn', 'pick', 'roulade', 'left_kick', 'right_kick', 'headstand_kick')
+TIMED_MODEL_ACTIONS = ('pick', 'roulade', 'left_kick', 'right_kick', 'headstand_kick')
 STAND_TIMEOUT_S = 5.
 VOICE_ACTION_SECONDS = 10.
 MAX_QUEUED_ACTIONS = 4
@@ -143,7 +143,7 @@ class MotionAccess:
         elif (status.get('pick') or {}).get('active') or (status.get('roulade') or {}).get('active'):
             reason = '鸭子正在执行抓取或翻滚，请等待动作结束。'
         elif ((sitstand.get('active') and not seated_head)
-              or any((status.get(name) or {}).get('active') for name in ('left_kick', 'right_kick'))):
+              or any((status.get(name) or {}).get('active') for name in ('left_kick', 'right_kick', 'headstand_kick'))):
             reason = '鸭子正在执行坐站或踢腿，请等待动作结束。'
         else:
             reason = ''
@@ -188,7 +188,8 @@ class MotionAccess:
                           roulade=self._required_ids('roulade', {'mouth': 0.}), mouth=(MOUTH_ID,),
                           sit=self._required_ids('sit', {}),
                           left_kick=self._required_ids('left_kick', {}),
-                          right_kick=self._required_ids('right_kick', {}))
+                          right_kick=self._required_ids('right_kick', {}),
+                          headstand_kick=self._required_ids('headstand_kick', {}))
             # Older status consumers still expect the voice permission field.
             return dict(owner=self.controller.input_source, voice_motion_enabled=True,
                         remote_motion_enabled=bool(self.remote_allowed()),
@@ -210,7 +211,7 @@ class MotionAccess:
             return (MOUTH_ID,) if payload['mouth'] != self.controller.mouth else ()
         if kind == 'pick':
             return SERVO_IDS
-        if kind in ('roulade', 'sit', 'left_kick', 'right_kick'):
+        if kind in ('roulade', 'sit', 'left_kick', 'right_kick', 'headstand_kick'):
             return LEG_IDS + HEAD_IDS + ((MOUTH_ID,) if self.controller.mouth else ())
         ids = LEG_IDS
         if kind == 'stand':
@@ -496,7 +497,7 @@ class MotionAccess:
                 self._stop_gamepad_travel()
                 return {'status': 'completed', 'message': 'Torque off.'}
             if kind not in ('stand', 'move', 'turn', 'head', 'mouth', 'pick', 'roulade',
-                            'sit', 'left_kick', 'right_kick', 'walking_mode', 'default_pose'):
+                            'sit', 'left_kick', 'right_kick', 'headstand_kick', 'walking_mode', 'default_pose'):
                 raise ValueError('unsupported duck action')
             if getattr(self.controller, 'battery_phase', 'normal') != 'normal':
                 raise ValueError('低电压保护中，请充电后重新使能。 Low battery protection is active.')
@@ -595,7 +596,7 @@ class MotionAccess:
             elif kind == 'sit':
                 duration = 1.
                 payload.update(head=[0.] * 4, mouth=0.)
-            elif kind in ('left_kick', 'right_kick'):
+            elif kind in ('left_kick', 'right_kick', 'headstand_kick'):
                 duration = .4
                 payload.update(head=[0.] * 4, mouth=0.)
             forward_latched = remote and controller_id in self.remote_forward_stopped and payload['twist'][0] > 0
@@ -829,8 +830,8 @@ class MotionAccess:
             action = c.start_pick()
         elif kind == 'roulade':
             action = c.start_roulade()
-        elif kind in ('left_kick', 'right_kick'):
-            action = c.start_kick('left' if kind == 'left_kick' else 'right')
+        elif kind in ('left_kick', 'right_kick', 'headstand_kick'):
+            action = c.start_kick({'left_kick': 'left', 'right_kick': 'right', 'headstand_kick': 'headstand'}[kind])
         return dict(reply, preparing=True) if (action or {}).get('preparing') else reply
 
     def _blocked_forward(self, job, blocked):
@@ -965,7 +966,7 @@ class MotionAccess:
         if self.voice_session is None or self.clock() - self.voice_seen > .8:
             self.speech_mouth.override('voice unavailable')
         elif (self.action and self.action['state'] == 'running'
-              and self.action['kind'] in ('mouth', 'pick', 'roulade', 'stand', 'sit', 'left_kick', 'right_kick')):
+              and self.action['kind'] in ('mouth', 'pick', 'roulade', 'stand', 'sit', 'left_kick', 'right_kick', 'headstand_kick')):
             self.speech_mouth.override('explicit action owns mouth')
         else:
             self.speech_mouth.tick(status)
@@ -1060,7 +1061,7 @@ class MotionAccess:
                   and not movement['movement_ready']):
                 self._retire_remote_directions()
                 self.cancel(movement['movement_block_reason'])
-            elif (running and self.action['kind'] in ('pick', 'sit', 'left_kick', 'right_kick')
+            elif (running and self.action['kind'] in ('pick', 'sit', 'left_kick', 'right_kick', 'headstand_kick')
                   and (status.get('recovery') or {}).get('phase') != 'walk'):
                 self._retire_remote_directions()
                 self.cancel('动作中断，鸭子正在恢复姿态。')
@@ -1074,7 +1075,7 @@ class MotionAccess:
                 self.controller._stop_pick_locked()
                 if self.action['kind'] == 'roulade':
                     self._stop_roulade()
-                if self.action['kind'] in ('left_kick', 'right_kick'):
+                if self.action['kind'] in ('left_kick', 'right_kick', 'headstand_kick'):
                     self.controller._stop_kick_locked()
                 self.controller.command(twist=[0, 0, 0], mouth=0, source='voice')
                 if self.action['kind'] == 'stand':
