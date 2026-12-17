@@ -73,6 +73,7 @@ class DuckThing(Thing):
                         [], lambda _: self.action(kind='sit'))
         self.add_method('LeftKick', '左脚踢球约0.4秒；若处于坐姿会先起立，站稳后踢，查GetStatus', [], lambda _: self.action(kind='left_kick'))
         self.add_method('RightKick', '右脚踢球约0.4秒；若处于坐姿会先起立，站稳后踢，查GetStatus', [], lambda _: self.action(kind='right_kick'))
+        self.add_method('Headstand', '倒立约7.5秒后回到站姿；若处于坐姿会先起立，站稳后执行，查GetStatus', [], lambda _: self.action(kind='headstand_kick'))
         self.add_method('SetWalkingMode', '选择walk普通脚或roller滚轮脚；roller需用户确认有滚轮。停移动并清队列，不启动舵机；再用Stand/Forward/Move/Turn。行走前后≤0.2、侧移≤0.3、转向≤1；Roller前后≤0.4、转向±0.45，不侧移；坐站/踢腿时不能切换',
                         [p('mode', 'walk 普通脚；roller 滚轮脚', ValueType.STRING)],
                         lambda a: self.action(kind='walking_mode', walking_mode=a['mode'].get_value()))
@@ -107,7 +108,7 @@ class DuckThing(Thing):
                     recovery=motion.get('recovery', {}), feedback_hz=motion.get('feedback_hz', 0),
                     active_model=motion.get('active_model'), roller=motion.get('roller', {}),
                     sitstand=motion.get('sitstand', {}), left_kick=motion.get('left_kick', {}),
-                    right_kick=motion.get('right_kick', {}), pick=motion.get('pick', {}),
+                    right_kick=motion.get('right_kick', {}), headstand_kick=motion.get('headstand_kick', {}), pick=motion.get('pick', {}),
                     roulade=motion.get('roulade', {}), obstacle_avoidance=motion.get('obstacle_avoidance', {}),
                     error=' '.join(problem for problem in problems if problem))
 

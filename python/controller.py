@@ -72,6 +72,7 @@ SITSTAND_KNEE_INDICES = (MOTOR_IDS.index(13), MOTOR_IDS.index(23))
 KICK_S = 0.4
 HS_UP_S, HS_HOLD_S, HS_DOWN_S = 1.5, 3.0, 3.0
 HS_TOTAL_S = HS_UP_S + HS_HOLD_S + HS_DOWN_S
+HS_ABORT_LAT, HS_ABORT_S = 0.5, 0.15  # abort if |gy|/|g| stays above this for this long
 
 
 def _kick_duration(side):
@@ -281,6 +282,8 @@ class Controller:
             model.action_scale = 1.0
             model.set_action_alphas(leg=a, head=a)
         self._hs_stage = 0
+        self._hs_abort_since = None
+        self._hs_max_lat = 0.0
         self.recovery = Recovery(period_s=CONTROL_PERIOD)
         self.stall = StallRecovery()
         self._last_policy_file = None
@@ -1189,6 +1192,10 @@ class Controller:
                     action_scale=self.sitstand_policy.action_scale)
 
     def _stop_kick_locked(self):
+        if self.kick_until and self.kick_side == 'headstand':
+            print(f'[headstand] ended, max lateral g {self._hs_max_lat:.2f}', flush=True)
+        self._hs_max_lat = 0.0
+        self._hs_abort_since = None
         self._hs_stage = 0
         if self._action_first_target in ('left_kick', 'right_kick', 'headstand_kick'):
             self._action_first_target = None
@@ -2116,6 +2123,21 @@ class Controller:
                     self.roulade_until = min(max_until, max(self.roulade_until, now + CONTROL_PERIOD * 3.0))
             self._expire_roulade_locked(now)
             rolling = self._roulade_on(now) and self.action_preparation is None
+            if self.kick_until and self.kick_side == 'headstand' and valid and filt:
+                g = filt['grav']
+                gnorm = math.sqrt(sum(v*v for v in g))
+                if gnorm > 1e-6:
+                    lat = abs(g[1]) / gnorm
+                    self._hs_max_lat = max(self._hs_max_lat, lat)
+                    if lat > HS_ABORT_LAT:
+                        if self._hs_abort_since is None:
+                            self._hs_abort_since = now
+                        elif now - self._hs_abort_since >= HS_ABORT_S:
+                            print(f'[headstand] ABORT: lateral g {lat:.2f}', flush=True)
+                            self._record_fall_blackbox_locked('headstand_abort', fb, mode, now)
+                            self._stop_kick_locked()
+                    else:
+                        self._hs_abort_since = None
             if mode in ('shadow', 'policy') and not rolling and not (self.kick_until and self.kick_side == 'headstand'):
                 changed = self.recovery.update(filt['grav'] if filt else [0,0,0],
                                                now, valid)
